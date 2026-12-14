@@ -7,6 +7,7 @@ import {
   ClipboardCheck, BarChart3, Lightbulb, Video, Handshake, CalendarCheck,
   Camera, Gift, MessageCircle, X, Save, Trash2, Menu, ChevronDown, LogOut, Eye, EyeOff, Boxes, TriangleAlert, CircleCheck, PackagePlus, History, ArrowUpRight, PanelLeftClose, PanelLeftOpen, Minus, Receipt, PackageMinus
 } from 'lucide-react'
+import Landing from './Landing'
 
 const money = value => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value) || 0)
 
@@ -219,22 +220,11 @@ const TEST_LOGIN={email:'teste@pratocerto.com.br',password:'teste123'}
 const TEST_SIGNUP={name:'Teste Prato Certo',email:TEST_LOGIN.email,phone:'(48) 99999-9999',password:TEST_LOGIN.password}
 const readAccount=()=>{try{return JSON.parse(localStorage.getItem('prato-account')||'null')}catch{return null}}
 
+// exemplo da landing: calculado com a receita e os custos de demonstração do próprio sistema
+const LANDING_EXAMPLE=(()=>{const itemMap=new Map(initialItems.map(it=>[it.id,it])),p=initialProducts[0],t=recipeTotals(p,itemMap),share=initialExpenses.reduce((a,x)=>a+x.value,0)/1200,cost=t.variableUnit+share;return {name:p.name,ingredients:t.ingredientsUnit,packaging:t.packagingUnit,share,cost,price:round2(suggestedPrice(cost))}})()
+
 const PLANS={crescimento:{id:'crescimento',name:'Plano Crescimento',price:'R$ 159,99',period:'/mês'}}
 const readPlan=()=>{try{const id=sessionStorage.getItem('prato-plano');return PLANS[id]?id:null}catch{return null}}
-
-function PlanSelect({ onSelect }) {
-  const benefits=['Fichas técnicas, custos fixos e simulador de preços','Controle de estoque com relatório em PDF','Diagnóstico dos seus custos e preços','Acompanhamento com especialista em gestão e marketing']
-  return <div className="plans-page">
-    <header className="plans-top"><Logo tone="light" className="plans-logo"/></header>
-    <main className="plans-main">
-      <div className="plans-intro"><span className="ob-kicker dark">NOSSOS PLANOS</span><h1 className="plans-title">Escolha seu <em>plano.</em></h1><p>Custo claro e preço certo para o seu negócio de alimentação. Escolha um plano para acessar o sistema.</p></div>
-      <div className="plans-grid">
-        <section className="plan-card featured" aria-labelledby="plano-crescimento"><div className="plan-card-head"><h2 id="plano-crescimento">Plano Crescimento</h2><span className="plan-tag">Atual</span></div><div className="plan-price"><strong>R$ 159,99</strong><span>/mês</span></div><ul>{benefits.map(b=><li key={b}><Check size={18}/>{b}</li>)}</ul><button className="plan-choose" onClick={()=>onSelect('crescimento')}><span>Escolher este plano</span><ArrowRight size={22}/></button></section>
-        <section className="plan-card upcoming" aria-labelledby="plano-novo"><div className="plan-card-head"><h2 id="plano-novo">Novo plano</h2><span className="plan-tag soon">Em desenvolvimento</span></div><div className="plan-price muted"><strong>R$ —</strong></div><p>Novos recursos para acompanhar o crescimento do seu negócio.</p><button className="plan-choose" disabled><span>Em breve</span></button></section>
-      </div>
-    </main>
-  </div>
-}
 
 function AuthPanel() {
   return <section className="ob-panel">
@@ -640,7 +630,11 @@ export default function App() {
   const [createdEmail,setCreatedEmail]=useState(null)
   const createAccount=({name,email,phone})=>{const p={owner:name,business:'Meu negócio',segment:'Confeitaria artesanal',city:'',email,phone};try{localStorage.setItem('prato-profile',JSON.stringify(p))}catch{} setProfile(p);setCreatedEmail(email);showAuth('login')}
   const logout=()=>{try{sessionStorage.removeItem('prato-session');sessionStorage.setItem('prato-tela','login')}catch{} setAuthView('login'); setPageDirty(false); setPendingPage(null); setEditingProfile(false); setSession(null)}
-  if(!session||!profile){if(!plan) return <PlanSelect onSelect={choosePlan}/>; return authView==='login'?<Login key={createdEmail||'login'} onLogin={mail=>{setCreatedEmail(null);login(mail)}} plan={plan} onChangePlan={changePlan} onGoSignup={()=>{setCreatedEmail(null);showAuth('signup')}} createdEmail={createdEmail}/>:<Signup plan={plan} onChangePlan={changePlan} onCreated={createAccount} onGoLogin={()=>showAuth('login')}/>}
+  if(!session||!profile){
+    // sem plano escolhido: landing page; "Entrar" leva direto ao login, mesmo sem plano
+    if(!plan&&authView!=='login') return <Landing onChoosePlan={choosePlan} onLogin={()=>showAuth('login')} example={LANDING_EXAMPLE}/>
+    const backToLanding=()=>{changePlan();showAuth('landing')}
+    return authView==='login'?<Login key={createdEmail||'login'} onLogin={mail=>{setCreatedEmail(null);login(mail)}} plan={plan} onChangePlan={backToLanding} onGoSignup={()=>{setCreatedEmail(null);plan?showAuth('signup'):backToLanding()}} createdEmail={createdEmail}/>:<Signup plan={plan} onChangePlan={backToLanding} onCreated={createAccount} onGoLogin={()=>showAuth('login')}/>}
   if(editingProfile) return <Onboarding initial={profile} onSave={saveProfile} onCancel={()=>setEditingProfile(false)}/>
   const navigate=target=>{if(pageDirty&&target!==page)setPendingPage(target);else if(target==='settings')setEditingProfile(true);else setPage(target)}; const forceNavigate=target=>{setPageDirty(false);setPage(target)}; const confirmNavigation=()=>{const target=pendingPage;setPageDirty(false);setPendingPage(null);if(target==='settings')setEditingProfile(true);else setPage(target)}
   const fixedTotal=expenses.reduce((a,x)=>a+num(x.value),0); const share=fixedTotal/Math.max(1,production); const showToast=t=>setToast(t)
