@@ -5,7 +5,7 @@ import {
   CircleHelp, Settings, Bell, CalendarDays, Package, PieChart, Plus, Search,
   MoreHorizontal, ArrowRight, ArrowLeft, Check, Pencil, ShieldCheck, Store,
   ClipboardCheck, BarChart3, Lightbulb, Video, Handshake, CalendarCheck,
-  Camera, Gift, MessageCircle, X, Save, Trash2, Menu, ChevronDown, LogOut, Eye, EyeOff, Boxes, TriangleAlert, CircleCheck, PackagePlus, History, ArrowUpRight, PanelLeftClose, PanelLeftOpen, Minus, Receipt, PackageMinus
+  Camera, Gift, MessageCircle, X, Save, Trash2, Menu, ChevronDown, LogOut, Eye, EyeOff, Boxes, TriangleAlert, CircleCheck, PackagePlus, Download, Upload, History, ArrowUpRight, PanelLeftClose, PanelLeftOpen, Minus, Receipt, PackageMinus
 } from 'lucide-react'
 import Landing from './Landing'
 
@@ -101,6 +101,38 @@ function migrateLegacy(d){
 }
 const DATA_KEY='prato-data'
 const loadData=()=>{try{const d=JSON.parse(localStorage.getItem(DATA_KEY)||'null');if(d&&Array.isArray(d.products))return d.version===2&&Array.isArray(d.items)?d:migrateLegacy(d)}catch{}return null}
+// ----- cópia de segurança (backup) em arquivo JSON
+const BACKUP_APP='prato-certo'
+const isObj=v=>v&&typeof v==='object'&&!Array.isArray(v)
+// aceita o arquivo de backup completo ou só os dados salvos (versão atual ou anterior); lança erro se não reconhecer
+function parseBackup(text){
+  let raw;try{raw=JSON.parse(text)}catch{throw new Error('O arquivo não é um JSON válido.')}
+  if(!isObj(raw))throw new Error('O arquivo não parece um backup do Prato Certo.')
+  const src=isObj(raw.data)?raw.data:raw
+  if(!Array.isArray(src.products)||!src.products.every(isObj))throw new Error('O arquivo não tem a lista de produtos do Prato Certo.')
+  const d=src.version===2&&Array.isArray(src.items)?src:migrateLegacy(src)
+  if(!d.items.every(isObj)||(d.expenses!=null&&!Array.isArray(d.expenses))||(d.movements!=null&&!Array.isArray(d.movements)))throw new Error('Os dados do arquivo estão incompletos ou corrompidos.')
+  const profile=isObj(raw.profile)&&typeof raw.profile.owner==='string'&&typeof raw.profile.business==='string'?raw.profile:null
+  const rates=isObj(raw.rates)?raw.rates:null
+  return {data:{version:2,products:d.products,items:d.items,expenses:Array.isArray(d.expenses)?d.expenses:[],production:num(d.production)>0?num(d.production):1200,movements:Array.isArray(d.movements)?d.movements:[],migrationNotes:d.migrationNotes||null},profile,rates}
+}
+function downloadJson(obj,fileName){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}))
+  const a=document.createElement('a');a.href=url;a.download=fileName;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+function BackupSection({ onExport, onImport }) {
+  const fileRef=useRef(null); const [pending,setPending]=useState(null); const [error,setError]=useState('')
+  const pick=e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setError('');file.text().then(text=>{try{setPending(parseBackup(text))}catch(err){setError(err.message)}},()=>setError('Não foi possível ler o arquivo.'))}
+  return <div className="ob-backup">
+    <b>Cópia de segurança</b>
+    <p>Baixe um arquivo com produtos, insumos, estoque e custos. Guarde-o fora do navegador e use-o para recuperar os dados ou levá-los para outro computador.</p>
+    <div className="ob-backup-actions"><button type="button" className="btn secondary" onClick={onExport}><Download size={17}/>Exportar dados</button><button type="button" className="btn secondary" onClick={()=>fileRef.current?.click()}><Upload size={17}/>Importar dados</button><input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={pick}/></div>
+    {error&&<p className="ob-error" role="alert">{error}</p>}
+    {pending&&<ConfirmDialog title="Importar backup?" message={`Os dados atuais deste navegador serão substituídos pelos do arquivo (${pending.data.products.length} produto(s) e ${pending.data.items.length} insumo(s)). Se quiser, exporte os dados atuais antes.`} confirmLabel="Substituir dados" danger onCancel={()=>setPending(null)} onConfirm={()=>{const b=pending;setPending(null);onImport(b)}}/>}
+  </div>
+}
+
 const monthLabel=()=>{const t=new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'});return t[0].toUpperCase()+t.slice(1)}
 
 const initialExpenses = [
@@ -179,7 +211,7 @@ function SafeForm({ onSubmit, children, ...rest }) {
   return <form {...rest} noValidate onSubmit={e=>{e.preventDefault();run()}} onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&!e.nativeEvent.isComposing){e.preventDefault();run()}}} onClickCapture={e=>{const b=e.target.closest?.('button');if(b&&b.type==='submit'&&!b.disabled&&e.currentTarget.contains(b)){e.preventDefault();run()}}}>{children}</form>
 }
 
-function Onboarding({ initial, onSave, onCancel }) {
+function Onboarding({ initial, onSave, onCancel, onExport, onImport }) {
   const original=initial || {owner:'',business:'',segment:'Confeitaria artesanal',city:''}
   const [form,setForm]=useState(original); const [discardOpen,setDiscardOpen]=useState(false)
   const update=(key,val)=>setForm({...form,[key]:val})
@@ -200,6 +232,7 @@ function Onboarding({ initial, onSave, onCancel }) {
           {formError&&<p className="ob-error" role="alert">{formError}</p>}<button className="ob-submit"><span>Salvar alterações</span><ArrowRight size={22}/></button>
           {onCancel&&<button type="button" className="ob-cancel" onClick={requestCancel}>Cancelar e voltar</button>}
         </SafeForm>
+        {onExport&&onImport&&<BackupSection onExport={onExport} onImport={onImport}/>}
         <small className="ob-note"><ShieldCheck size={15}/> Seus dados ficam salvos somente neste navegador.</small>
       </div>
     </section>
@@ -214,8 +247,8 @@ async function hashPassword(password,salt){
   if(window.crypto?.subtle) return toHex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)))
   let h=5381; for(const ch of text) h=((h<<5)+h+ch.charCodeAt(0))|0; return 'f'+(h>>>0).toString(16)
 }
-// MODO DE TESTE: login e senha já preenchidos. Troque TEST_MODE para false antes de usar de verdade.
-const TEST_MODE=true
+// MODO DE TESTE: com true, o login e a senha de teste já vêm preenchidos. Deixe false em uso real.
+const TEST_MODE=false
 const TEST_LOGIN={email:'teste@pratocerto.com.br',password:'teste123'}
 const TEST_SIGNUP={name:'Teste Prato Certo',email:TEST_LOGIN.email,phone:'(48) 99999-9999',password:TEST_LOGIN.password}
 const readAccount=()=>{try{return JSON.parse(localStorage.getItem('prato-account')||'null')}catch{return null}}
@@ -635,7 +668,9 @@ export default function App() {
     if(!plan&&authView!=='login') return <Landing onChoosePlan={choosePlan} onLogin={()=>showAuth('login')} example={LANDING_EXAMPLE}/>
     const backToLanding=()=>{changePlan();showAuth('landing')}
     return authView==='login'?<Login key={createdEmail||'login'} onLogin={mail=>{setCreatedEmail(null);login(mail)}} plan={plan} onChangePlan={backToLanding} onGoSignup={()=>{setCreatedEmail(null);plan?showAuth('signup'):backToLanding()}} createdEmail={createdEmail}/>:<Signup plan={plan} onChangePlan={backToLanding} onCreated={createAccount} onGoLogin={()=>showAuth('login')}/>}
-  if(editingProfile) return <Onboarding initial={profile} onSave={saveProfile} onCancel={()=>setEditingProfile(false)}/>
+  const exportData=()=>{downloadJson({app:BACKUP_APP,kind:'backup',exportedAt:new Date().toISOString(),data:{version:2,products,items,expenses,production,movements,migrationNotes},profile,rates:loadRates()},`prato-certo-backup-${new Date().toISOString().slice(0,10)}.json`)}
+  const importData=({data,profile:p,rates})=>{setProducts(data.products);setItems(data.items);setExpenses(data.expenses);setProduction(data.production);setMovements(data.movements);setMigrationNotes(data.migrationNotes);if(rates){try{localStorage.setItem(RATES_KEY,JSON.stringify(rates))}catch{}}if(p){const merged={...profile,...p};try{localStorage.setItem('prato-profile',JSON.stringify(merged))}catch{}setProfile(merged)}setSelectedProductId(null);setPageDirty(false);setEditingProfile(false);setPage('dashboard');setToast('Backup importado. Os dados foram substituídos.')}
+  if(editingProfile) return <Onboarding initial={profile} onSave={saveProfile} onCancel={()=>setEditingProfile(false)} onExport={exportData} onImport={importData}/>
   const navigate=target=>{if(pageDirty&&target!==page)setPendingPage(target);else if(target==='settings')setEditingProfile(true);else setPage(target)}; const forceNavigate=target=>{setPageDirty(false);setPage(target)}; const confirmNavigation=()=>{const target=pendingPage;setPageDirty(false);setPendingPage(null);if(target==='settings')setEditingProfile(true);else setPage(target)}
   const fixedTotal=expenses.reduce((a,x)=>a+num(x.value),0); const share=fixedTotal/Math.max(1,production); const showToast=t=>setToast(t)
   const openProduct=p=>{setSelectedProductId(p.id);setPage('recipe')}; const saveProduct=updated=>setProducts(list=>list.map(p=>p.id===updated.id?updated:p)); const selectedProduct=products.find(p=>p.id===selectedProductId)
